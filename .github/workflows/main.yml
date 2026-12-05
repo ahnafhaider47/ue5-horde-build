@@ -18,10 +18,14 @@ jobs:
         with:
           authkey: ${{ secrets.TAILSCALE_AUTHKEY }}
 
-      - name: Download and Install Horde Agent
+      - name: Download, Install, and Configure Horde Agent
         shell: powershell
         run: |
-          $hordeUrl = "${{ inputs.horde_url }}".TrimEnd('/')
+          $hordeUrl = "${{ inputs.horde_url }}".Trim().TrimEnd(')', '/')
+          if ($hordeUrl -notmatch '^https?://') {
+              $hordeUrl = "http://$hordeUrl"
+          }
+
           $msiUrl = "$hordeUrl/api/v1/tools/horde-agent-msi?action=download"
           $msiPath = "$env:TEMP\UnrealHordeAgent.msi"
           $installLog = "$env:TEMP\HordeInstall.log"
@@ -45,16 +49,26 @@ jobs:
               exit $proc.ExitCode
           }
 
-          $svc = Get-Service -Name "HordeAgent" -ErrorAction SilentlyContinue
-          if (-not $svc) {
-              Write-Error "HordeAgent service was not registered by the installer."
-              exit 1
+          $tailscaleIp = (tailscale ip -4).Trim()
+          Write-Host "Configuring appsettings.json (Server: $hordeUrl, ComputeIp: $tailscaleIp)..."
+          $p = "C:\Program Files\Epic Games\Horde\Agent\appsettings.json"
+          $j = Get-Content $p -Raw | ConvertFrom-Json
+          if (-not $j.Horde) {
+              $j | Add-Member -NotePropertyName "Horde" -NotePropertyValue ([PSCustomObject]@{})
           }
+          $j.Horde | Add-Member -NotePropertyName "Server" -NotePropertyValue "Tailscale" -Force
+          $j.Horde | Add-Member -NotePropertyName "ComputeIp" -NotePropertyValue $tailscaleIp -Force
+          $j.Horde | Add-Member -NotePropertyName "ServerProfiles" -NotePropertyValue @(
+              @{
+                  Name = "Tailscale"
+                  Environment = "production"
+                  Url = $hordeUrl
+              }
+          ) -Force
+          $j | ConvertTo-Json -Depth 10 | Set-Content $p
 
-          if ($svc.Status -ne 'Running') {
-              Start-Service -Name "HordeAgent"
-          }
-          Write-Host "HordeAgent service is running."
+          Restart-Service -Name "HordeAgent"
+          Write-Host "HordeAgent service restarted with Tailscale configuration."
 
       - name: Tail Logs & Keep Runner Alive
         shell: powershell
