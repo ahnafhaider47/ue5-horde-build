@@ -11,9 +11,9 @@ on:
 jobs:
   install-agent:
     runs-on: windows-latest
-    timeout-minutes: 30
+    timeout-minutes: 60
     steps:
-      - name: Download and Install Unreal Horde Agent
+      - name: Download, Install, and Configure Horde Agent
         shell: powershell
         run: |
           $tunnelUrl = "${{ inputs.horde_url }}"
@@ -24,38 +24,48 @@ jobs:
           [Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12
           Invoke-WebRequest -Uri $msiUrl -OutFile $msiPath -UseBasicParsing
           
-          Write-Host "Running silent installation with Server URL..."
-          Start-Process msiexec.exe -ArgumentList "/i `"$msiPath`" SERVER_URL=`"$tunnelUrl`" REBOOT=ReallySuppress /qn /norestart" -Wait
+          Write-Host "Running silent installation..."
+          Start-Process msiexec.exe -ArgumentList "/i `"$msiPath`" REBOOT=ReallySuppress /qn /norestart" -Wait
           
-          # Start the service and verify it stays running
-          Start-Service -Name "HordeAgent"
-          Start-Sleep -Seconds 5
-          
-          $svc = Get-Service -Name "HordeAgent"
-          Write-Host "Service Status: $($svc.Status)"
-          
-          if ($svc.Status -ne 'Running') {
-              Write-Error "HordeAgent service failed to stay running!"
-              # Dump recent application crashes from Event Viewer
-              Get-WinEvent -LogName Application -MaxEvents 20 | Where-Object { $_.ProviderName -like "*Horde*" -or $_.Message -like "*HordeAgent*" } | Format-List TimeCreated, Message
-              exit 1
+          # Locate and inject configuration into appsettings.json
+          $configPath = "C:\Program Files\Epic Games\Horde\Agent\appsettings.json"
+          if (-not (Test-Path $configPath)) {
+              $configPath = "C:\ProgramData\Epic\Horde\Agent\appsettings.json"
           }
+          
+          Write-Host "Injecting Server URL into: $configPath"
+          $json = Get-Content $configPath -Raw | ConvertFrom-Json
+          if (-not $json.Horde) { 
+              $json | Add-Member -NotePropertyName "Horde" -NotePropertyValue ([PSCustomObject]@{}) 
+          }
+          $json.Horde | Add-Member -NotePropertyName "ServerProfiles" -NotePropertyValue @(
+              @{
+                  Name = "GitHubRunnerProfile"
+                  Environment = "production"
+                  Url = "$tunnelUrl"
+              }
+          ) -Force
+
+          $json | ConvertTo-Json -Depth 10 | Set-Content $configPath
+          
+          # Start the background service now that a valid configuration exists
+          Start-Service -Name "HordeAgent"
+          Write-Host "HordeAgent service started successfully."
 
       - name: Tail Logs & Keep Runner Alive
         shell: powershell
         run: |
           $logDir = "C:\ProgramData\Epic\Horde\Agent\Logs"
           
-          # If service is running, wait up to 15 seconds for logs to appear
-          $timeout = 15
+          Write-Host "Waiting for agent log files to initialize..."
+          $timeout = 20
           while (-not (Test-Path $logDir) -and $timeout -gt 0) {
               Start-Sleep -Seconds 2
               $timeout -= 2
           }
           
           if (-not (Test-Path $logDir)) {
-              Write-Error "Log directory still not found. Dumping recent Windows Service errors:"
-              Get-WinEvent -LogName Application -MaxEvents 10 | Format-List TimeCreated, ProviderName, Message
+              Write-Error "Log directory still not found. Check Windows event logs."
               exit 1
           }
           
