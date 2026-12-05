@@ -1,0 +1,49 @@
+name: Setup Windows Horde Agent
+
+on:
+  workflow_dispatch:
+
+jobs:
+  install-agent:
+    runs-on: windows-latest
+    timeout-minutes: 60 # Prevents it from running infinitely (adjust as needed)
+    steps:
+      - name: Download and Install Unreal Horde Agent
+        env:
+          HORDE_URL: ${{ secrets.HORDE_SERVER_URL }}
+        shell: powershell
+        run: |
+          $msiUrl = "$env:HORDE_URL/api/v1/tools/horde-agent-msi?action=download"
+          $msiPath = "$env:TEMP\UnrealHordeAgent.msi"
+          
+          Write-Host "Downloading MSI from: $msiUrl"
+          [Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12
+          Invoke-WebRequest -Uri $msiUrl -OutFile $msiPath -UseBasicParsing
+          
+          Write-Host "Running silent installation with Server URL..."
+          Start-Process msiexec.exe -ArgumentList "/i `"$msiPath`" SERVER_URL=`"$env:HORDE_URL`" REBOOT=ReallySuppress /qn /norestart" -Wait
+          
+          # Force start the background service
+          Start-Service -Name "HordeAgent" -ErrorAction SilentlyContinue
+          Write-Host "Horde Agent installed and service started."
+
+      - name: Tail Logs & Keep Runner Alive
+        shell: powershell
+        run: |
+          $logDir = "C:\ProgramData\Epic\Horde\Agent\Logs"
+          Write-Host "Waiting for agent log files to initialize..."
+          
+          while (-not (Test-Path $logDir)) {
+              Start-Sleep -Seconds 3
+          }
+          
+          $latestLog = Get-ChildItem -Path $logDir -Filter "*.txt" | Sort-Object LastWriteTime -Descending | Select-Object -First 1
+          if ($null -eq $latestLog) {
+              Write-Host "No log file found yet, watching directory..."
+              $logPath = "$logDir\*.txt"
+          } else {
+              $logPath = $latestLog.FullName
+          }
+
+          Write-Host "Tailing active log stream to keep runner session alive..."
+          Get-Content -Path $logPath -Tail 50 -Wait
