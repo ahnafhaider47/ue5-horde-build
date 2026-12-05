@@ -4,7 +4,7 @@ on:
   workflow_dispatch:
     inputs:
       horde_url:
-        description: 'Enter Tunnel URL (e.g. https://xxxx.trycloudflare.com)'
+        description: 'Enter Tailscale Horde URL (e.g. http://100.x.y.z:13340)'
         required: true
         type: string
 
@@ -13,16 +13,20 @@ jobs:
     runs-on: windows-latest
     timeout-minutes: 60
     steps:
+      - name: Connect to Tailscale
+        uses: tailscale/github-action@v4
+        with:
+          authkey: ${{ secrets.TAILSCALE_AUTHKEY }}
+
       - name: Download and Install Horde Agent
         shell: powershell
         run: |
-          $tunnelUrl = "${{ inputs.horde_url }}".TrimEnd('/')
-          $msiUrl = "$tunnelUrl/api/v1/tools/horde-agent-msi?action=download"
+          $hordeUrl = "${{ inputs.horde_url }}".TrimEnd('/')
+          $msiUrl = "$hordeUrl/api/v1/tools/horde-agent-msi?action=download"
           $msiPath = "$env:TEMP\UnrealHordeAgent.msi"
           $installLog = "$env:TEMP\HordeInstall.log"
 
           Write-Host "Downloading MSI from: $msiUrl"
-          [Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12
           Invoke-WebRequest -Uri $msiUrl -OutFile $msiPath -UseBasicParsing
 
           if (-not (Test-Path $msiPath) -or ((Get-Item $msiPath).Length -eq 0)) {
@@ -31,7 +35,7 @@ jobs:
           }
 
           Write-Host "Running silent installation..."
-          $proc = Start-Process msiexec.exe -ArgumentList "/i `"$msiPath`" SERVER_URL=`"$tunnelUrl`" REBOOT=ReallySuppress /qn /norestart /l*v `"$installLog`"" -Wait -PassThru
+          $proc = Start-Process msiexec.exe -ArgumentList "/i `"$msiPath`" REBOOT=ReallySuppress /qn /norestart /l*v `"$installLog`"" -Wait -PassThru
 
           if ($proc.ExitCode -notin @(0, 3010)) {
               Write-Error "MSI installation failed with exit code $($proc.ExitCode)."
