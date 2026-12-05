@@ -2,18 +2,22 @@ name: Setup Windows Horde Agent
 
 on:
   workflow_dispatch:
+    inputs:
+      horde_url:
+        description: 'Enter Tunnel URL (e.g. https://xxxx.trycloudflare.com)'
+        required: true
+        type: string
 
 jobs:
   install-agent:
     runs-on: windows-latest
-    timeout-minutes: 60 # Prevents it from running infinitely (adjust as needed)
+    timeout-minutes: 30
     steps:
       - name: Download and Install Unreal Horde Agent
-        env:
-          HORDE_URL: ${{ secrets.HORDE_SERVER_URL }}
         shell: powershell
         run: |
-          $msiUrl = "$env:HORDE_URL/api/v1/tools/horde-agent-msi?action=download"
+          $tunnelUrl = "${{ inputs.horde_url }}"
+          $msiUrl = "$tunnelUrl/api/v1/tools/horde-agent-msi?action=download"
           $msiPath = "$env:TEMP\UnrealHordeAgent.msi"
           
           Write-Host "Downloading MSI from: $msiUrl"
@@ -21,7 +25,7 @@ jobs:
           Invoke-WebRequest -Uri $msiUrl -OutFile $msiPath -UseBasicParsing
           
           Write-Host "Running silent installation with Server URL..."
-          Start-Process msiexec.exe -ArgumentList "/i `"$msiPath`" SERVER_URL=`"$env:HORDE_URL`" REBOOT=ReallySuppress /qn /norestart" -Wait
+          Start-Process msiexec.exe -ArgumentList "/i `"$msiPath`" SERVER_URL=`"$tunnelUrl`" REBOOT=ReallySuppress /qn /norestart" -Wait
           
           # Force start the background service
           Start-Service -Name "HordeAgent" -ErrorAction SilentlyContinue
