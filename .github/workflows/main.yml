@@ -27,28 +27,29 @@ jobs:
           Write-Host "Running silent installation..."
           Start-Process msiexec.exe -ArgumentList "/i `"$msiPath`" REBOOT=ReallySuppress /qn /norestart" -Wait
           
-          # Locate and inject configuration into appsettings.json
-          $configPath = "C:\Program Files\Epic Games\Horde\Agent\appsettings.json"
-          if (-not (Test-Path $configPath)) {
-              $configPath = "C:\ProgramData\Epic\Horde\Agent\appsettings.json"
+          # Create ProgramData config directory and write agent.json
+          $configDir = "C:\ProgramData\Epic\Horde\Agent"
+          if (-not (Test-Path $configDir)) {
+              New-Item -ItemType Directory -Path $configDir -Force | Out-Null
           }
+          $configPath = "$configDir\agent.json"
           
-          Write-Host "Injecting Server URL into: $configPath"
-          $json = Get-Content $configPath -Raw | ConvertFrom-Json
-          if (-not $json.Horde) { 
-              $json | Add-Member -NotePropertyName "Horde" -NotePropertyValue ([PSCustomObject]@{}) 
-          }
-          $json.Horde | Add-Member -NotePropertyName "ServerProfiles" -NotePropertyValue @(
-              @{
-                  Name = "GitHubRunnerProfile"
-                  Environment = "production"
-                  Url = "$tunnelUrl"
+          Write-Host "Writing server profile to: $configPath"
+          $config = @{
+              Horde = @{
+                  ServerProfiles = @(
+                      @{
+                          Name = "GitHubRunnerProfile"
+                          Environment = "production"
+                          Url = "$tunnelUrl"
+                      }
+                  )
               }
-          ) -Force
-
-          $json | ConvertTo-Json -Depth 10 | Set-Content $configPath
+          }
           
-          # Start the background service now that a valid configuration exists
+          $config | ConvertTo-Json -Depth 10 | Set-Content $configPath
+          
+          # Start the background service with valid configuration in place
           Start-Service -Name "HordeAgent"
           Write-Host "HordeAgent service started successfully."
 
@@ -65,7 +66,8 @@ jobs:
           }
           
           if (-not (Test-Path $logDir)) {
-              Write-Error "Log directory still not found. Check Windows event logs."
+              Write-Error "Log directory still not found. Dumping recent event logs:"
+              Get-WinEvent -LogName Application -MaxEvents 10 | Format-List TimeCreated, ProviderName, Message
               exit 1
           }
           
