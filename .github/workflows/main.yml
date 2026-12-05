@@ -27,27 +27,38 @@ jobs:
           Write-Host "Running silent installation with Server URL..."
           Start-Process msiexec.exe -ArgumentList "/i `"$msiPath`" SERVER_URL=`"$tunnelUrl`" REBOOT=ReallySuppress /qn /norestart" -Wait
           
-          # Force start the background service
-          Start-Service -Name "HordeAgent" -ErrorAction SilentlyContinue
-          Write-Host "Horde Agent installed and service started."
+          # Start the service and verify it stays running
+          Start-Service -Name "HordeAgent"
+          Start-Sleep -Seconds 5
+          
+          $svc = Get-Service -Name "HordeAgent"
+          Write-Host "Service Status: $($svc.Status)"
+          
+          if ($svc.Status -ne 'Running') {
+              Write-Error "HordeAgent service failed to stay running!"
+              # Dump recent application crashes from Event Viewer
+              Get-WinEvent -LogName Application -MaxEvents 20 | Where-Object { $_.ProviderName -like "*Horde*" -or $_.Message -like "*HordeAgent*" } | Format-List TimeCreated, Message
+              exit 1
+          }
 
       - name: Tail Logs & Keep Runner Alive
         shell: powershell
         run: |
           $logDir = "C:\ProgramData\Epic\Horde\Agent\Logs"
-          Write-Host "Waiting for agent log files to initialize..."
           
-          while (-not (Test-Path $logDir)) {
-              Start-Sleep -Seconds 3
+          # If service is running, wait up to 15 seconds for logs to appear
+          $timeout = 15
+          while (-not (Test-Path $logDir) -and $timeout -gt 0) {
+              Start-Sleep -Seconds 2
+              $timeout -= 2
+          }
+          
+          if (-not (Test-Path $logDir)) {
+              Write-Error "Log directory still not found. Dumping recent Windows Service errors:"
+              Get-WinEvent -LogName Application -MaxEvents 10 | Format-List TimeCreated, ProviderName, Message
+              exit 1
           }
           
           $latestLog = Get-ChildItem -Path $logDir -Filter "*.txt" | Sort-Object LastWriteTime -Descending | Select-Object -First 1
-          if ($null -eq $latestLog) {
-              Write-Host "No log file found yet, watching directory..."
-              $logPath = "$logDir\*.txt"
-          } else {
-              $logPath = $latestLog.FullName
-          }
-
-          Write-Host "Tailing active log stream to keep runner session alive..."
-          Get-Content -Path $logPath -Tail 50 -Wait
+          Write-Host "Tailing active log stream: $($latestLog.FullName)"
+          Get-Content -Path $latestLog.FullName -Tail 50 -Wait
