@@ -13,64 +13,71 @@ jobs:
     runs-on: windows-latest
     timeout-minutes: 60
     steps:
-      - name: Download, Install, and Configure Horde Agent
+      - name: Download and Install Horde Agent
         shell: powershell
         run: |
-          $tunnelUrl = "${{ inputs.horde_url }}"
+          $tunnelUrl = "${{ inputs.horde_url }}".TrimEnd('/')
           $msiUrl = "$tunnelUrl/api/v1/tools/horde-agent-msi?action=download"
           $msiPath = "$env:TEMP\UnrealHordeAgent.msi"
-          
+          $installLog = "$env:TEMP\HordeInstall.log"
+
           Write-Host "Downloading MSI from: $msiUrl"
           [Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12
           Invoke-WebRequest -Uri $msiUrl -OutFile $msiPath -UseBasicParsing
-          
+
+          if (-not (Test-Path $msiPath) -or ((Get-Item $msiPath).Length -eq 0)) {
+              Write-Error "Downloaded MSI is missing or empty."
+              exit 1
+          }
+
           Write-Host "Running silent installation..."
-          Start-Process msiexec.exe -ArgumentList "/i `"$msiPath`" REBOOT=ReallySuppress /qn /norestart" -Wait
-          
-          # Create ProgramData config directory and write agent.json
-          $configDir = "C:\ProgramData\Epic\Horde\Agent"
-          if (-not (Test-Path $configDir)) {
-              New-Item -ItemType Directory -Path $configDir -Force | Out-Null
-          }
-          $configPath = "$configDir\agent.json"
-          
-          Write-Host "Writing server profile to: $configPath"
-          $config = @{
-              Horde = @{
-                  ServerProfiles = @(
-                      @{
-                          Name = "GitHubRunnerProfile"
-                          Environment = "production"
-                          Url = "$tunnelUrl"
-                      }
-                  )
+          $proc = Start-Process msiexec.exe -ArgumentList "/i `"$msiPath`" SERVER_URL=`"$tunnelUrl`" REBOOT=ReallySuppress /qn /norestart /l*v `"$installLog`"" -Wait -PassThru
+
+          if ($proc.ExitCode -notin @(0, 3010)) {
+              Write-Error "MSI installation failed with exit code $($proc.ExitCode)."
+              if (Test-Path $installLog) {
+                  Get-Content -Path $installLog -Tail 50
               }
+              exit $proc.ExitCode
           }
-          
-          $config | ConvertTo-Json -Depth 10 | Set-Content $configPath
-          
-          # Start the background service with valid configuration in place
-          Start-Service -Name "HordeAgent"
-          Write-Host "HordeAgent service started successfully."
+
+          $svc = Get-Service -Name "HordeAgent" -ErrorAction SilentlyContinue
+          if (-not $svc) {
+              Write-Error "HordeAgent service was not registered by the installer."
+              exit 1
+          }
+
+          if ($svc.Status -ne 'Running') {
+              Start-Service -Name "HordeAgent"
+          }
+          Write-Host "HordeAgent service is running."
 
       - name: Tail Logs & Keep Runner Alive
         shell: powershell
         run: |
-          $logDir = "C:\ProgramData\Epic\Horde\Agent\Logs"
-          
-          Write-Host "Waiting for agent log files to initialize..."
-          $timeout = 20
-          while (-not (Test-Path $logDir) -and $timeout -gt 0) {
-              Start-Sleep -Seconds 2
-              $timeout -= 2
+          $logDir = "C:\ProgramData\Epic\Horde\Agent"
+
+          Write-Host "Waiting for agent log file to initialize in $logDir..."
+          $timeout = 30
+          $latestLog = $null
+
+          while (-not $latestLog -and $timeout -gt 0) {
+              if (Test-Path $logDir) {
+                  $latestLog = Get-ChildItem -Path $logDir -Filter "Log-*.txt" -ErrorAction SilentlyContinue |
+                      Sort-Object LastWriteTime -Descending |
+                      Select-Object -First 1
+              }
+              if (-not $latestLog) {
+                  Start-Sleep -Seconds 2
+                  $timeout -= 2
+              }
           }
-          
-          if (-not (Test-Path $logDir)) {
-              Write-Error "Log directory still not found. Dumping recent event logs:"
+
+          if (-not $latestLog) {
+              Write-Error "No Log-*.txt file found in $logDir. Dumping recent Application event logs:"
               Get-WinEvent -LogName Application -MaxEvents 10 | Format-List TimeCreated, ProviderName, Message
               exit 1
           }
-          
-          $latestLog = Get-ChildItem -Path $logDir -Filter "*.txt" | Sort-Object LastWriteTime -Descending | Select-Object -First 1
+
           Write-Host "Tailing active log stream: $($latestLog.FullName)"
           Get-Content -Path $latestLog.FullName -Tail 50 -Wait
