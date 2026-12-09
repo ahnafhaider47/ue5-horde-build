@@ -11,7 +11,7 @@ on:
 jobs:
   install-agent:
     runs-on: windows-latest
-    timeout-minutes: 60
+    timeout-minutes: 180
     steps:
       - name: Connect to Tailscale
         uses: tailscale/github-action@v4
