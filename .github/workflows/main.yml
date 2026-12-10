@@ -73,6 +73,22 @@ jobs:
           ) -Force
           $j | ConvertTo-Json -Depth 10 | Set-Content $p
 
+          # Agent.json is applied on top of appsettings.json, so set the name there too
+          $agentJson = "C:\ProgramData\Epic\Horde\Agent\Agent.json"
+          New-Item -ItemType Directory -Force -Path (Split-Path $agentJson) | Out-Null
+          $a = $null
+          if (Test-Path $agentJson) {
+              $a = (Get-Content $agentJson | Where-Object { $_ -notmatch '^\s*//' }) -join "`n" | ConvertFrom-Json
+          }
+          if (-not $a) { $a = [PSCustomObject]@{} }
+          if (-not $a.Horde) {
+              $a | Add-Member -NotePropertyName "Horde" -NotePropertyValue ([PSCustomObject]@{}) -Force
+          }
+          $a.Horde | Add-Member -NotePropertyName "Name" -NotePropertyValue $agentName -Force
+          $a.Horde | Add-Member -NotePropertyName "Ephemeral" -NotePropertyValue $true -Force
+          $a | ConvertTo-Json -Depth 10 | Set-Content $agentJson
+          Get-Content $agentJson
+
           Restart-Service -Name "HordeAgent"
           Write-Host "HordeAgent service restarted with Tailscale configuration."
 
