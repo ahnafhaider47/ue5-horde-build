@@ -17,6 +17,7 @@ jobs:
         uses: tailscale/github-action@v4
         with:
           authkey: ${{ secrets.TAILSCALE_AUTHKEY }}
+          hostname: gh-horde-${{ github.run_id }}-${{ github.run_attempt }}
 
       - name: Download, Install, and Configure Horde Agent
         shell: powershell
@@ -50,12 +51,15 @@ jobs:
           }
 
           $tailscaleIp = (tailscale ip -4).Trim()
-          Write-Host "Configuring appsettings.json (Server: $hordeUrl, ComputeIp: $tailscaleIp)..."
+          $agentName = "gh-$($env:GITHUB_RUN_ID)-$($env:GITHUB_RUN_ATTEMPT)-$($tailscaleIp.Split('.')[-1])"
+
+          Write-Host "Configuring appsettings.json (Name: $agentName, Server: $hordeUrl, ComputeIp: $tailscaleIp)..."
           $p = "C:\Program Files\Epic Games\Horde\Agent\appsettings.json"
           $j = Get-Content $p -Raw | ConvertFrom-Json
           if (-not $j.Horde) {
               $j | Add-Member -NotePropertyName "Horde" -NotePropertyValue ([PSCustomObject]@{})
           }
+          $j.Horde | Add-Member -NotePropertyName "Name" -NotePropertyValue $agentName -Force
           $j.Horde | Add-Member -NotePropertyName "Server" -NotePropertyValue "Tailscale" -Force
           $j.Horde | Add-Member -NotePropertyName "ComputeIp" -NotePropertyValue $tailscaleIp -Force
           $j.Horde | Add-Member -NotePropertyName "ServerProfiles" -NotePropertyValue @(
@@ -68,7 +72,7 @@ jobs:
           $j | ConvertTo-Json -Depth 10 | Set-Content $p
 
           Restart-Service -Name "HordeAgent"
-          Write-Host "HordeAgent service restarted with Tailscale configuration."
+          Write-Host "HordeAgent service restarted ($agentName) with Tailscale configuration."
 
       - name: Tail Logs & Keep Runner Alive
         shell: powershell
