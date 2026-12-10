@@ -9,6 +9,18 @@ on:
         type: string
 
 jobs:
+      - name: Set Unique Runner ID
+        id: runner_id
+        shell: powershell
+        run: |
+          # Keep hostname short/alphanumeric for Windows & Tailscale compatibility (max 15 chars for NetBIOS)
+          $rawId = "GH-${{ github.run_id }}-${{ github.run_attempt }}"
+          $runnerId = ($rawId -replace '[^a-zA-Z0-9-]', '')
+          if ($runnerId.Length -gt 15) {
+              $runnerId = $runnerId.Substring(0, 15)
+          }
+          "runner_id=$runnerId" | Out-File -FilePath $env:GITHUB_OUTPUT -Append
+          Write-Host "Generated unique runner ID: $runnerId"
   install-agent:
     runs-on: windows-latest
     timeout-minutes: 180
