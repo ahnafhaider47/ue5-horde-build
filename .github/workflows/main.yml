@@ -26,6 +26,18 @@ jobs:
               $hordeUrl = "http://$hordeUrl"
           }
 
+          # Change the hostname without a reboot, BEFORE the agent is installed
+          $newName = "gha-" + [guid]::NewGuid().ToString("N").Substring(0, 8)
+          $ctl = "HKLM:\SYSTEM\CurrentControlSet\Control\ComputerName"
+          Set-ItemProperty "$ctl\ComputerName" -Name ComputerName -Value $newName
+          Set-ItemProperty "$ctl\ActiveComputerName" -Name ComputerName -Value $newName
+          $tcp = "HKLM:\SYSTEM\CurrentControlSet\Services\Tcpip\Parameters"
+          Set-ItemProperty $tcp -Name "Hostname" -Value $newName
+          Set-ItemProperty $tcp -Name "NV Hostname" -Value $newName
+          $seen = powershell -NoProfile -Command "[Environment]::MachineName"
+          Write-Host "New processes now see hostname: $seen"
+          if ($seen -ne $newName) { Write-Error "Hostname change failed."; exit 1 }
+
           $msiUrl = "$hordeUrl/api/v1/tools/horde-agent-msi?action=download"
           $msiPath = "$env:TEMP\UnrealHordeAgent.msi"
           $installLog = "$env:TEMP\HordeInstall.log"
@@ -53,7 +65,7 @@ jobs:
           Stop-Service -Name "HordeAgent" -Force
 
           $tailscaleIp = (tailscale ip -4).Trim()
-          $agentName = "gha-$env:GITHUB_RUN_ID-$env:GITHUB_RUN_ATTEMPT"
+          $agentName = $newName
           Write-Host "Configuring appsettings.json (Server: $hordeUrl, ComputeIp: $tailscaleIp, Name: $agentName)..."
           $p = "C:\Program Files\Epic Games\Horde\Agent\appsettings.json"
           $j = Get-Content $p -Raw | ConvertFrom-Json
