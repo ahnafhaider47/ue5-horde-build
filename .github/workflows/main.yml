@@ -9,6 +9,16 @@ on:
         type: string
 
 jobs:
+  install-agent:
+    runs-on: windows-latest
+    timeout-minutes: 180
+    steps:
+      - name: Connect to Tailscale
+        uses: tailscale/github-action@v4
+        with:
+          authkey: ${{ secrets.TAILSCALE_AUTHKEY }}
+
+          
       - name: Set Unique Runner ID
         id: runner_id
         shell: powershell
@@ -21,14 +31,7 @@ jobs:
           }
           "runner_id=$runnerId" | Out-File -FilePath $env:GITHUB_OUTPUT -Append
           Write-Host "Generated unique runner ID: $runnerId"
-  install-agent:
-    runs-on: windows-latest
-    timeout-minutes: 180
-    steps:
-      - name: Connect to Tailscale
-        uses: tailscale/github-action@v4
-        with:
-          authkey: ${{ secrets.TAILSCALE_AUTHKEY }}
+
 
       - name: Download, Install, and Configure Horde Agent
         shell: powershell
