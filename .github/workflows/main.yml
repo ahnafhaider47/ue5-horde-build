@@ -13,12 +13,6 @@ jobs:
     runs-on: windows-latest
     timeout-minutes: 180
     steps:
-      - name: Connect to Tailscale
-        uses: tailscale/github-action@v4
-        with:
-          authkey: ${{ secrets.TAILSCALE_AUTHKEY }}
-
-          
       - name: Set Unique Runner ID
         id: runner_id
         shell: powershell
@@ -32,10 +26,16 @@ jobs:
           "runner_id=$runnerId" | Out-File -FilePath $env:GITHUB_OUTPUT -Append
           Write-Host "Generated unique runner ID: $runnerId"
 
+      - name: Connect to Tailscale
+        uses: tailscale/github-action@v4
+        with:
+          authkey: ${{ secrets.TAILSCALE_AUTHKEY }}
+          args: --hostname=${{ steps.runner_id.outputs.runner_id }}
 
       - name: Download, Install, and Configure Horde Agent
         shell: powershell
         run: |
+          $runnerId = "${{ steps.runner_id.outputs.runner_id }}"
           $hordeUrl = "${{ inputs.horde_url }}".Trim().TrimEnd(')', '/')
           if ($hordeUrl -notmatch '^https?://') {
               $hordeUrl = "http://$hordeUrl"
@@ -65,7 +65,7 @@ jobs:
           }
 
           $tailscaleIp = (tailscale ip -4).Trim()
-          Write-Host "Configuring appsettings.json (Server: $hordeUrl, ComputeIp: $tailscaleIp)..."
+          Write-Host "Configuring appsettings.json (RunnerId: $runnerId, Server: $hordeUrl, ComputeIp: $tailscaleIp)..."
           $p = "C:\Program Files\Epic Games\Horde\Agent\appsettings.json"
           $j = Get-Content $p -Raw | ConvertFrom-Json
           if (-not $j.Horde) {
@@ -83,7 +83,7 @@ jobs:
           $j | ConvertTo-Json -Depth 10 | Set-Content $p
 
           Restart-Service -Name "HordeAgent"
-          Write-Host "HordeAgent service restarted with Tailscale configuration."
+          Write-Host "HordeAgent service restarted with Tailscale configuration for $runnerId."
 
       - name: Tail Logs & Keep Runner Alive
         shell: powershell
