@@ -13,29 +13,14 @@ jobs:
     runs-on: windows-latest
     timeout-minutes: 180
     steps:
-      - name: Set Unique Runner ID
-        id: runner_id
-        shell: powershell
-        run: |
-          # Keep hostname short/alphanumeric for Windows & Tailscale compatibility (max 15 chars for NetBIOS)
-          $rawId = "GH-${{ github.run_id }}-${{ github.run_attempt }}"
-          $runnerId = ($rawId -replace '[^a-zA-Z0-9-]', '')
-          if ($runnerId.Length -gt 15) {
-              $runnerId = $runnerId.Substring(0, 15)
-          }
-          "runner_id=$runnerId" | Out-File -FilePath $env:GITHUB_OUTPUT -Append
-          Write-Host "Generated unique runner ID: $runnerId"
-
       - name: Connect to Tailscale
         uses: tailscale/github-action@v4
         with:
           authkey: ${{ secrets.TAILSCALE_AUTHKEY }}
-          args: --hostname=${{ steps.runner_id.outputs.runner_id }}
 
       - name: Download, Install, and Configure Horde Agent
         shell: powershell
         run: |
-          $runnerId = "${{ steps.runner_id.outputs.runner_id }}"
           $hordeUrl = "${{ inputs.horde_url }}".Trim().TrimEnd(')', '/')
           if ($hordeUrl -notmatch '^https?://') {
               $hordeUrl = "http://$hordeUrl"
@@ -65,7 +50,7 @@ jobs:
           }
 
           $tailscaleIp = (tailscale ip -4).Trim()
-          Write-Host "Configuring appsettings.json (RunnerId: $runnerId, Server: $hordeUrl, ComputeIp: $tailscaleIp)..."
+          Write-Host "Configuring appsettings.json (Server: $hordeUrl, ComputeIp: $tailscaleIp)..."
           $p = "C:\Program Files\Epic Games\Horde\Agent\appsettings.json"
           $j = Get-Content $p -Raw | ConvertFrom-Json
           if (-not $j.Horde) {
@@ -83,7 +68,7 @@ jobs:
           $j | ConvertTo-Json -Depth 10 | Set-Content $p
 
           Restart-Service -Name "HordeAgent"
-          Write-Host "HordeAgent service restarted with Tailscale configuration for $runnerId."
+          Write-Host "HordeAgent service restarted with Tailscale configuration."
 
       - name: Tail Logs & Keep Runner Alive
         shell: powershell
