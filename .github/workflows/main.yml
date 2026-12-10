@@ -17,7 +17,6 @@ jobs:
         uses: tailscale/github-action@v4
         with:
           authkey: ${{ secrets.TAILSCALE_AUTHKEY }}
-          hostname: gh-horde-${{ github.run_id }}-${{ github.run_attempt }}
 
       - name: Download, Install, and Configure Horde Agent
         shell: powershell
@@ -26,32 +25,6 @@ jobs:
           if ($hordeUrl -notmatch '^https?://') {
               $hordeUrl = "http://$hordeUrl"
           }
-
-          $tailscaleIp = (tailscale ip -4).Trim()
-          $agentName = "gh-$($env:GITHUB_RUN_ID)-$($env:GITHUB_RUN_ATTEMPT)-$($tailscaleIp.Split('.')[-1])"
-
-          # Pre-create Agent.json BEFORE MSI install so the service doesn't enroll as runnervmadfh8 on first boot
-          $agentConfigDir = "C:\ProgramData\Epic\Horde\Agent"
-          $agentJsonPath = Join-Path $agentConfigDir "Agent.json"
-          New-Item -ItemType Directory -Path $agentConfigDir -Force | Out-Null
-
-          $agentConfig = @{
-              Horde = @{
-                  Name = $agentName
-                  Ephemeral = $true
-                  Server = "Tailscale"
-                  ComputeIp = $tailscaleIp
-                  ServerProfiles = @(
-                      @{
-                          Name = "Tailscale"
-                          Environment = "production"
-                          Url = $hordeUrl
-                      }
-                  )
-              }
-          }
-          $agentConfig | ConvertTo-Json -Depth 10 | Set-Content $agentJsonPath
-          Write-Host "Pre-configured $agentJsonPath (Name: $agentName, Server: $hordeUrl, ComputeIp: $tailscaleIp)"
 
           $msiUrl = "$hordeUrl/api/v1/tools/horde-agent-msi?action=download"
           $msiPath = "$env:TEMP\UnrealHordeAgent.msi"
@@ -76,31 +49,26 @@ jobs:
               exit $proc.ExitCode
           }
 
-          # Re-apply Agent.json and appsettings.json in case MSI overwrote defaults, then restart
-          $agentConfig | ConvertTo-Json -Depth 10 | Set-Content $agentJsonPath
-
+          $tailscaleIp = (tailscale ip -4).Trim()
+          Write-Host "Configuring appsettings.json (Server: $hordeUrl, ComputeIp: $tailscaleIp)..."
           $p = "C:\Program Files\Epic Games\Horde\Agent\appsettings.json"
-          if (Test-Path $p) {
-              $j = Get-Content $p -Raw | ConvertFrom-Json
-              if (-not $j.Horde) {
-                  $j | Add-Member -NotePropertyName "Horde" -NotePropertyValue ([PSCustomObject]@{})
-              }
-              $j.Horde | Add-Member -NotePropertyName "Name" -NotePropertyValue $agentName -Force
-              $j.Horde | Add-Member -NotePropertyName "Ephemeral" -NotePropertyValue $true -Force
-              $j.Horde | Add-Member -NotePropertyName "Server" -NotePropertyValue "Tailscale" -Force
-              $j.Horde | Add-Member -NotePropertyName "ComputeIp" -NotePropertyValue $tailscaleIp -Force
-              $j.Horde | Add-Member -NotePropertyName "ServerProfiles" -NotePropertyValue @(
-                  @{
-                      Name = "Tailscale"
-                      Environment = "production"
-                      Url = $hordeUrl
-                  }
-              ) -Force
-              $j | ConvertTo-Json -Depth 10 | Set-Content $p
+          $j = Get-Content $p -Raw | ConvertFrom-Json
+          if (-not $j.Horde) {
+              $j | Add-Member -NotePropertyName "Horde" -NotePropertyValue ([PSCustomObject]@{})
           }
+          $j.Horde | Add-Member -NotePropertyName "Server" -NotePropertyValue "Tailscale" -Force
+          $j.Horde | Add-Member -NotePropertyName "ComputeIp" -NotePropertyValue $tailscaleIp -Force
+          $j.Horde | Add-Member -NotePropertyName "ServerProfiles" -NotePropertyValue @(
+              @{
+                  Name = "Tailscale"
+                  Environment = "production"
+                  Url = $hordeUrl
+              }
+          ) -Force
+          $j | ConvertTo-Json -Depth 10 | Set-Content $p
 
           Restart-Service -Name "HordeAgent"
-          Write-Host "HordeAgent service restarted ($agentName) with Tailscale configuration."
+          Write-Host "HordeAgent service restarted with Tailscale configuration."
 
       - name: Tail Logs & Keep Runner Alive
         shell: powershell
