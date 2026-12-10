@@ -12,15 +12,11 @@ jobs:
   install-agent:
     runs-on: windows-latest
     timeout-minutes: 180
-    env:
-      AGENT_NAME: "GHA-${{ github.run_id }}-${{ github.run_attempt }}"
-
     steps:
       - name: Connect to Tailscale
         uses: tailscale/github-action@v4
         with:
           authkey: ${{ secrets.TAILSCALE_AUTHKEY }}
-          args: --hostname=gha-${{ github.run_id }}-${{ github.run_attempt }}
 
       - name: Download, Install, and Configure Horde Agent
         shell: powershell
@@ -53,18 +49,21 @@ jobs:
               exit $proc.ExitCode
           }
 
-          $tailscaleIp = (tailscale ip -4).Trim()
-          $uniqueAgentName = $env:AGENT_NAME
+          # Stop the agent so it doesn't keep running with the default config
+          Stop-Service -Name "HordeAgent" -Force
 
-          Write-Host "Configuring appsettings.json (Name: $uniqueAgentName, Server: $hordeUrl, ComputeIp: $tailscaleIp)..."
+          $tailscaleIp = (tailscale ip -4).Trim()
+          $agentName = "gha-$env:GITHUB_RUN_ID-$env:GITHUB_RUN_ATTEMPT"
+          Write-Host "Configuring appsettings.json (Server: $hordeUrl, ComputeIp: $tailscaleIp, Name: $agentName)..."
           $p = "C:\Program Files\Epic Games\Horde\Agent\appsettings.json"
           $j = Get-Content $p -Raw | ConvertFrom-Json
           if (-not $j.Horde) {
               $j | Add-Member -NotePropertyName "Horde" -NotePropertyValue ([PSCustomObject]@{})
           }
-          $j.Horde | Add-Member -NotePropertyName "Name" -NotePropertyValue $uniqueAgentName -Force
           $j.Horde | Add-Member -NotePropertyName "Server" -NotePropertyValue "Tailscale" -Force
           $j.Horde | Add-Member -NotePropertyName "ComputeIp" -NotePropertyValue $tailscaleIp -Force
+          $j.Horde | Add-Member -NotePropertyName "Name" -NotePropertyValue $agentName -Force
+          $j.Horde | Add-Member -NotePropertyName "Ephemeral" -NotePropertyValue $true -Force
           $j.Horde | Add-Member -NotePropertyName "ServerProfiles" -NotePropertyValue @(
               @{
                   Name = "Tailscale"
@@ -105,36 +104,4 @@ jobs:
           }
 
           Write-Host "Tailing active log stream: $($latestLog.FullName)"
-          $deadline = (Get-Date).AddMinutes(175)
-          $lastLineCount = 0
-
-          while ((Get-Date) -lt $deadline) {
-              $lines = Get-Content -Path $latestLog.FullName -ErrorAction SilentlyContinue
-              if ($lines.Count -gt $lastLineCount) {
-                  $lines[$lastLineCount..($lines.Count - 1)] | ForEach-Object { Write-Host $_ }
-                  $lastLineCount = $lines.Count
-              }
-              Start-Sleep -Seconds 3
-          }
-
-          Write-Host "Reached 175-minute graceful limit. Shutting down runner cleanly."
-
-      - name: Stop and Deregister Ephemeral Agent
-        if: always()
-        shell: powershell
-        run: |
-          Write-Host "Stopping HordeAgent service..."
-          Stop-Service -Name "HordeAgent" -Force -ErrorAction SilentlyContinue
-          
-          $hordeUrl = "${{ inputs.horde_url }}".Trim().TrimEnd(')', '/')
-          if ($hordeUrl -notmatch '^https?://') {
-              $hordeUrl = "http://$hordeUrl"
-          }
-
-          $agentId = $env:AGENT_NAME.ToUpper()
-          try {
-              Invoke-RestMethod -Uri "$hordeUrl/api/v1/agents/$agentId" -Method Delete -ErrorAction Stop
-              Write-Host "Removed $agentId from Horde server."
-          } catch {
-              Write-Host "Could not auto-delete $agentId via API (auth may be enabled): $($_.Exception.Message)"
-          }
+          Get-Content -Path $latestLog.FullName -Tail 50 -Wait
